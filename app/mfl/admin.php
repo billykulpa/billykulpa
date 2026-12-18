@@ -410,6 +410,18 @@ function mfl_admin_route(string $route): void
                 verify_csrf();
                 $saveName = league_db()->prepare('UPDATE mfl_owners SET real_name = ? WHERE id = ?');
                 $saveEmail = league_db()->prepare('UPDATE mfl_owners SET email = ? WHERE id = ?');
+                // Team names for the latest season. Blank goes back to Sleeper's name.
+                $latest = (int) league_db()->query('SELECT MAX(season) FROM mfl_seasons')->fetchColumn();
+                $saveTeam = league_db()->prepare('UPDATE mfl_team_seasons SET name_override = ?, team_name = COALESCE(?, sleeper_name, team_name)
+                                                   WHERE season = ? AND franchise_id = ?');
+                $saveFranchise = league_db()->prepare('UPDATE mfl_franchises f JOIN mfl_team_seasons ts ON ts.franchise_id = f.id AND ts.season = ?
+                                                        SET f.name = ts.team_name WHERE f.id = ?');
+                foreach ((array) ($_POST['team_name'] ?? []) as $fid => $teamName) {
+                    $teamName = mb_substr(trim((string) $teamName), 0, 120);
+                    $override = $teamName === '' ? null : $teamName;
+                    $saveTeam->execute([$override, $override, $latest, (int) $fid]);
+                    $saveFranchise->execute([$latest, (int) $fid]);
+                }
                 foreach ((array) ($_POST['real_name'] ?? []) as $id => $name) {
                     $saveName->execute([mb_substr(trim((string) $name), 0, 120), (string) $id]);
                     $email = trim((string) ($_POST['email'][$id] ?? ''));
@@ -422,8 +434,20 @@ function mfl_admin_route(string $route): void
                 }
                 $saved = true;
             }
+            $latest = (int) league_db()->query('SELECT MAX(season) FROM mfl_seasons')->fetchColumn();
+            $stmt = league_db()->prepare('SELECT franchise_id, sleeper_name, name_override FROM mfl_team_seasons WHERE season = ?');
+            $stmt->execute([$latest]);
+            $teamNames = [];
+            foreach ($stmt as $row) $teamNames[(int) $row['franchise_id']] = $row;
+            // League members who don't run a team right now: incoming owners
+            // waiting for next season, and owners who have left.
+            $others = league_db()->query('SELECT o.* FROM mfl_owners o
+                                           WHERE NOT EXISTS (SELECT 1 FROM mfl_tenures t WHERE t.owner_id = o.id AND t.end_season IS NULL)
+                                           ORDER BY o.display_name')->fetchAll();
+            $past = array_flip(league_db()->query('SELECT DISTINCT owner_id FROM mfl_tenures')->fetchAll(PDO::FETCH_COLUMN));
             render_admin('mfl/owners', ['saved' => $saved, 'bad' => $bad, 'franchises' => mfl_franchises(),
-                'emails' => league_db()->query('SELECT id, email FROM mfl_owners')->fetchAll(PDO::FETCH_KEY_PAIR), 'title' => 'Owners']);
+                'emails' => league_db()->query('SELECT id, email FROM mfl_owners')->fetchAll(PDO::FETCH_KEY_PAIR), 'title' => 'Owners',
+                'latest' => $latest, 'teamNames' => $teamNames, 'others' => $others, 'past' => $past]);
             break;
 
         // The editors ping this to keep a long writing session alive, to notice

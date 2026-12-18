@@ -162,10 +162,27 @@ function mfl_players_th(array $f, string $key, string $label, string $class = 'n
         . esc(mfl_players_url($f, ['sort' => $key, 'dir' => $dir])) . '">' . esc($label) . $arrow . '</a></th>';
 }
 
+/**
+ * Each season's team names: [season => [franchise_id => name]]. Past events
+ * use the name the team had then, so a new owner's name never reaches back.
+ */
+function mfl_season_team_names(): array
+{
+    static $names = null;
+    if ($names !== null) return $names;
+    $names = [];
+    foreach (league_db()->query('SELECT season, franchise_id, team_name FROM mfl_team_seasons') as $r) {
+        $names[(int) $r['season']][(int) $r['franchise_id']] = $r['team_name'];
+    }
+    return $names;
+}
+
 /** Draft picks and transactions for one player, oldest first, as text with optional links. */
 function mfl_player_timeline(string $id): array
 {
-    $names = league_db()->query('SELECT id, name FROM mfl_franchises')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $current = league_db()->query('SELECT id, name FROM mfl_franchises')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $bySeason = mfl_season_team_names();
+    $namesIn = fn($season) => ($bySeason[(int) $season] ?? []) + $current;
     $events = [];
     $stmt = league_db()->prepare('SELECT p.*, d.season, d.started_at, s.num_teams FROM mfl_draft_picks p
                              JOIN mfl_drafts d ON d.id = p.draft_id JOIN mfl_seasons s ON s.season = d.season
@@ -173,10 +190,10 @@ function mfl_player_timeline(string $id): array
     $stmt->execute([$id]);
     foreach ($stmt as $p) {
         $events[] = ['at' => (string) $p['started_at'], 'href' => null,
-            'text' => 'Drafted by ' . ($names[$p['franchise_id']] ?? '') . ' at ' . mfl_pick_label($p) . ', ' . central_time($p['started_at'], 'M j, Y')];
+            'text' => 'Drafted by ' . ($namesIn($p['season'])[$p['franchise_id']] ?? '') . ' at ' . mfl_pick_label($p) . ', ' . central_time($p['started_at'], 'M j, Y')];
     }
     foreach (mfl_player_moves()[$id] ?? [] as $m) {
-        $events[] = ['at' => $m['at'], 'text' => mfl_move_label($m, $names) . ', ' . central_time($m['at'], 'Y'),
+        $events[] = ['at' => $m['at'], 'text' => mfl_move_label($m, $namesIn($m['season'])) . ', ' . central_time($m['at'], 'Y'),
             'href' => $m['type'] === 'trade' ? '/trades?season=' . $m['season'] . '#trade-' . $m['id'] : null];
     }
     usort($events, fn($a, $b) => $b['at'] <=> $a['at']);

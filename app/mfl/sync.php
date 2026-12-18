@@ -158,14 +158,32 @@ function mfl_sync_season(array $league): void
         ], ['id']);
     }
 
+    // What's already on file for this season, so a handover can't rewrite it.
+    $stmt = $db->prepare('SELECT * FROM mfl_team_seasons WHERE season = ?');
+    $stmt->execute([$season]);
+    $stored = [];
+    foreach ($stmt as $row) $stored[(int) $row['franchise_id']] = $row;
+    $regularOver = $complete || $league['status'] === 'post_season';
+
     foreach ($data['rosters'] as $r) {
         $rid   = (int) $r['roster_id'];
         $owner = $r['owner_id'] ?: null;
-        $name  = mfl_team_name($users[$owner] ?? null, $rid);
+        $sleeperName = mfl_team_name($users[$owner] ?? null, $rid);
+        $prev = $stored[$rid] ?? null;
+        // A roster left without an owner (mid-handover) keeps the owner and
+        // name on file. So does a new owner who arrives after the regular
+        // season: the season stays the old owner's, and the new owner's
+        // tenure starts with next season's league.
+        if ($prev && $prev['owner_id'] && ($owner === null || ($owner !== $prev['owner_id'] && $regularOver))) {
+            $owner = $prev['owner_id'];
+            $sleeperName = $prev['sleeper_name'] ?? $prev['team_name'];
+        }
+        // A name set in the CMS wins over Sleeper's.
+        $name  = ($prev['name_override'] ?? '') !== '' ? $prev['name_override'] : $sleeperName;
         $st    = $r['settings'];
         mfl_upsert('mfl_franchises', ['id' => $rid, 'name' => $name], ['id']);
         mfl_upsert('mfl_team_seasons', [
-            'season' => $season, 'franchise_id' => $rid, 'owner_id' => $owner, 'team_name' => $name,
+            'season' => $season, 'franchise_id' => $rid, 'owner_id' => $owner, 'team_name' => $name, 'sleeper_name' => $sleeperName,
             'wins' => (int) ($st['wins'] ?? 0), 'losses' => (int) ($st['losses'] ?? 0), 'ties' => (int) ($st['ties'] ?? 0),
             'points_for' => mfl_points($st, 'fpts'),
             'points_against' => mfl_points($st, 'fpts_against'),

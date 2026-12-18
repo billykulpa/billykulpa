@@ -60,7 +60,9 @@ CREATE TABLE IF NOT EXISTS mfl_team_seasons (
   season SMALLINT UNSIGNED NOT NULL,
   franchise_id TINYINT UNSIGNED NOT NULL,
   owner_id VARCHAR(32) NULL,                  -- NULL while a team is orphaned
-  team_name VARCHAR(120) NOT NULL,
+  team_name VARCHAR(120) NOT NULL,           -- what the site shows: the CMS name if set, else Sleeper's
+  sleeper_name VARCHAR(120) NULL,             -- the name on Sleeper at the last sync
+  name_override VARCHAR(120) NULL,            -- set in the CMS (Owners); wins over Sleeper's
   wins TINYINT UNSIGNED NOT NULL DEFAULT 0,   -- regular season only
   losses TINYINT UNSIGNED NOT NULL DEFAULT 0,
   ties TINYINT UNSIGNED NOT NULL DEFAULT 0,
